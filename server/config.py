@@ -61,9 +61,6 @@ class PlugDevice:
     display_name: str      # Human-readable title
     env_ip_var: str        # Name of .env variable for IP
     ip: Optional[str]      # Resolved IP address
-    device_type: str = "smart"
-    encrypt_type: str = "tpap"
-    no_https: bool = True
     icon: str = "🔌"
     role_description: str = ""
 
@@ -82,7 +79,7 @@ PLUG_DEFINITIONS = [
         "name": "sprinkler",
         "display_name": "Sprinkler",
         "env_ip_var": "TAPO_SPRINKLER_IP",
-        "default_ip": "192.168.1.14",
+        "default_ip": "192.168.0.100",
         "icon": "🌱",
         "role_description": "Scheduled irrigation (timed cycle)"
     },
@@ -98,7 +95,7 @@ PLUG_DEFINITIONS = [
         "name": "heater",
         "display_name": "Space Heater",
         "env_ip_var": "TAPO_HEATER_IP",
-        "default_ip": "192.168.1.16",
+        "default_ip": "192.168.0.104",
         "icon": "🔥",
         "role_description": "Low-temperature heating"
     },
@@ -106,7 +103,7 @@ PLUG_DEFINITIONS = [
         "name": "humidifier",
         "display_name": "Humidifier",
         "env_ip_var": "TAPO_HUMIDIFIER_IP",
-        "default_ip": "192.168.1.17",
+        "default_ip": "192.168.0.105",
         "icon": "💧",
         "role_description": "Humidity maintenance (ON < 93%, OFF > 96%)"
     },
@@ -114,7 +111,7 @@ PLUG_DEFINITIONS = [
         "name": "fan",
         "display_name": "Fan",
         "env_ip_var": "TAPO_FAN_IP",
-        "default_ip": "192.168.1.18",
+        "default_ip": "192.168.0.102",
         "icon": "🌀",
         "role_description": "Humidity exhaust & scheduled air circulation"
     },
@@ -137,9 +134,6 @@ def get_device_registry() -> Dict[str, PlugDevice]:
             display_name=d["display_name"],
             env_ip_var=env_var,
             ip=ip,
-            device_type="smart",
-            encrypt_type="tpap",
-            no_https=True,
             icon=d.get("icon", "🔌"),
             role_description=d.get("role_description", "")
         )

@@ -64,9 +64,9 @@ async def execute_kasa_cli(
     timeout_seconds: float = 12.0
 ) -> tuple[int, str, str]:
     """
-    Execute the kasa CLI command using the working TPAP configuration.
+    Execute the kasa CLI command.
     Command format:
-      kasa --host {ip} --type smart --encrypt-type tpap --no-https --username {email} --password {password} [{action}]
+      kasa --host {ip} --username {email} --password {password} [{action}]
 
     Returns (returncode, stdout, stderr).
     """
@@ -79,13 +79,9 @@ async def execute_kasa_cli(
     cmd = [
         kasa_bin,
         "--host", dev.ip,
-        "--type", dev.device_type,
-        "--encrypt-type", dev.encrypt_type,
         "--username", email,
         "--password", password,
     ]
-    if dev.no_https:
-        cmd.append("--no-https")
 
     if action:
         cmd.append(action.lower().strip())
