@@ -151,6 +151,18 @@ async def control_plug(
             "is_verified": False
         }
 
+    # Route IR-controlled devices (AC) to the ESP32 IR Blaster service
+    if dev.control_type == "ir":
+        from services.ir_ac_service import control_ac_via_plug_api
+        return await control_ac_via_plug_api(
+            action=action_clean,
+            trigger_source=trigger_source,
+            reason=reason,
+            temperature=temperature,
+            humidity=humidity,
+            sensor_readings_count=sensor_readings_count,
+        )
+
     if not dev.is_configured:
         return {
             "plug": plug_key,
@@ -282,6 +294,10 @@ async def get_plug_state(plug_name: str, refresh_physical: bool = False) -> Dict
             "error": "Device not found in registry"
         }
 
+    if dev.control_type == "ir":
+        from services.ir_ac_service import get_ac_ir_full_status
+        return await get_ac_ir_full_status()
+
     db_state = await get_plug_state_record(plug_key)
 
     if not refresh_physical or not dev.is_configured:
@@ -289,6 +305,7 @@ async def get_plug_state(plug_name: str, refresh_physical: bool = False) -> Dict
             "plug_name": dev.name,
             "display_name": dev.display_name,
             "ip": dev.ip,
+            "control_type": dev.control_type,
             "current_state": db_state["current_state"] if db_state else "UNKNOWN",
             "is_verified": db_state["is_verified"] if db_state else False,
             "last_successful_check": db_state["last_successful_check"] if db_state else None,

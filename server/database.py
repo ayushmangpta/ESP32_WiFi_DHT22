@@ -28,12 +28,19 @@ _SETTINGS_CACHE: Dict[str, Any] = {}
 # ─── Default Automation Definitions for SQL Seeding ────────────
 
 DEFAULT_SETTINGS_DEFINITIONS = [
-    ("enabled", "true", "bool", "Master toggle for automated smart plug actions"),
+    ("enabled", "true", "bool", "Master toggle for automated smart plug & IR AC actions"),
     ("window_size", "30", "int", "Number of recent valid sensor readings for moving average"),
     ("humidifier_humid_low", "93.0", "float", "Turn ON humidifier when average humidity drops below this %"),
     ("humidifier_humid_high", "96.0", "float", "Turn OFF humidifier when average humidity exceeds this %"),
-    ("ac_temp_high", "26.0", "float", "Turn ON AC when average temperature exceeds this °C"),
-    ("ac_temp_low", "23.0", "float", "Turn OFF AC when average temperature drops below this °C"),
+    ("ac_temp_high", "26.0", "float", "[P1] Turn ON AC Cool mode when average temperature exceeds this °C"),
+    ("ac_temp_low", "23.0", "float", "[P1] Turn OFF AC Cool mode when average temperature reaches this °C"),
+    ("ac_cool_target_temp", "20", "int", "[P1] Target temperature (°C) sent to AC in Cool mode"),
+    ("ac_dry_humid_high", "92.0", "float", "[P2] Turn ON AC Dry mode when average humidity exceeds this %"),
+    ("ac_dry_humid_low", "89.0", "float", "[P2] Turn OFF AC Dry mode when average humidity reaches this %"),
+    ("ac_dry_target_temp", "25", "int", "[P2] Target temperature (°C) sent to AC in Dry mode"),
+    ("ac_fan_off_interval_hours", "4.0", "float", "[P3] Consecutive OFF hours before running AC Fan-only circulation"),
+    ("ac_fan_duration_mins", "15.0", "float", "[P3] Duration (mins) of AC Fan-only circulation cycle"),
+    ("ac_fan_speed", "high", "str", "AC IR fan speed (locked to 'high')"),
     ("heater_temp_low", "22.0", "float", "Turn ON Space Heater when average temperature drops below this °C"),
     ("heater_temp_high", "26.0", "float", "Target temperature for Space Heater (turns OFF at or above this °C)"),
     ("fan_humid_trigger_threshold", "96.0", "float", "Trigger Fan ON when average humidity exceeds this %"),
@@ -48,8 +55,11 @@ DEFAULT_RULES_DEFINITIONS = [
     ("humidifier_low", "humidifier", "threshold", "humidity", "<", 93.0, None, None, None, "If humidity < 93%, turn ON humidifier"),
     ("humidifier_high", "humidifier", "threshold", "humidity", ">", 96.0, None, None, None, "If humidity > 96%, turn OFF humidifier"),
     ("sprinkler_scheduled", "sprinkler", "schedule", "time", "interval", None, None, 5.0, 2.0, "Water sprinkler scheduled for 5 mins once every 2 hours"),
-    ("ac_high", "ac", "threshold", "temperature", ">", 26.0, None, None, None, "If temperature > 26°C, turn ON AC"),
-    ("ac_low", "ac", "threshold", "temperature", "<", 23.0, None, None, None, "If temperature < 23°C, turn OFF AC"),
+    ("ac_high", "ac", "threshold", "temperature", ">", 26.0, 20.0, None, None, "[P1] If temp > 26°C, IR Cool mode 20°C (High fan)"),
+    ("ac_low", "ac", "threshold", "temperature", "<=", 23.0, None, None, None, "[P1] If temp <= 23°C, turn AC OFF if not already off"),
+    ("ac_dry_high", "ac", "threshold", "humidity", ">", 92.0, 25.0, None, None, "[P2] If humidity > 92%, IR Dry mode 25°C (High fan)"),
+    ("ac_dry_low", "ac", "threshold", "humidity", "<=", 89.0, None, None, None, "[P2] Stay in Dry mode until humidity <= 89%"),
+    ("ac_fan_off_cycle", "ac", "schedule", "time", "off_interval", None, None, 15.0, 4.0, "[P3] If AC off consecutively for 4h, IR Fan-only (High) for 15 mins"),
     ("heater_cold", "heater", "threshold", "temperature", "<", 22.0, 26.0, None, None, "If temperature < 22°C, turn ON heater until temp 26°C"),
     ("fan_humidity", "fan", "threshold", "humidity", ">", 96.0, None, 3.0, None, "If humidity > 96%, turn ON fan for 3 mins"),
     ("fan_scheduled", "fan", "schedule", "time", "interval", None, None, 5.0, 4.0, "Turn ON fan every 4 hours for 5 mins"),
@@ -167,6 +177,49 @@ async def init_db():
             )
         """)
 
+        # 6. AC IR current state table (singleton id=1)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS ac_ir_state (
+                id                INTEGER PRIMARY KEY CHECK (id = 1),
+                power             INTEGER NOT NULL DEFAULT 0,
+                mode              TEXT NOT NULL DEFAULT 'OFF',
+                target_temp       INTEGER NOT NULL DEFAULT 20,
+                fan_speed         TEXT NOT NULL DEFAULT 'high',
+                active_priority   INTEGER NOT NULL DEFAULT 0,
+                ac_off_since      TEXT,
+                last_ir_sent_at   TEXT,
+                last_esp32_seen_at TEXT,
+                is_verified       INTEGER NOT NULL DEFAULT 0,
+                reason            TEXT,
+                updated_at        TEXT NOT NULL
+            )
+        """)
+
+        # 7. AC IR command queue table (polled & acknowledged by ESP32 GPIO 14)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS ac_ir_commands (
+                id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                power                 INTEGER NOT NULL,
+                mode                  TEXT NOT NULL,
+                target_temp           INTEGER NOT NULL,
+                fan_speed             TEXT NOT NULL DEFAULT 'high',
+                priority              INTEGER NOT NULL DEFAULT 0,
+                trigger_source        TEXT NOT NULL,
+                reason                TEXT,
+                temperature           REAL,
+                humidity              REAL,
+                sensor_readings_count INTEGER,
+                status                TEXT NOT NULL DEFAULT 'pending',
+                error_message         TEXT,
+                created_at            TEXT NOT NULL,
+                acked_at              TEXT
+            )
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_ac_ir_commands_status
+            ON ac_ir_commands (status, id DESC)
+        """)
+
         # Seed default settings into SQL table if not present (preserves user edits)
         now_iso = datetime.now().isoformat()
         for key, val, vtype, desc in DEFAULT_SETTINGS_DEFINITIONS:
@@ -183,6 +236,18 @@ async def init_db():
                     threshold, target_value, duration_mins, interval_hours, description, enabled, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """, (rid, dname, rtype, metric, op, th, target, dur, interval, desc, now_iso))
+
+        # Keep AC rule descriptions synchronized with IR rules
+        await db.execute("UPDATE automation_rules SET description = ?, target_value = COALESCE(target_value, 20.0) WHERE rule_id = 'ac_high'", ("[P1] If temp > 26°C, IR Cool mode 20°C (High fan)",))
+        await db.execute("UPDATE automation_rules SET operator = '<=', description = ? WHERE rule_id = 'ac_low'", ("[P1] If temp <= 23°C, turn AC OFF if not already off",))
+
+        # Seed singleton AC IR state if not present
+        await db.execute("""
+            INSERT OR IGNORE INTO ac_ir_state (
+                id, power, mode, target_temp, fan_speed, active_priority,
+                ac_off_since, is_verified, reason, updated_at
+            ) VALUES (1, 0, 'OFF', 20, 'high', 0, ?, 0, 'Initialized at startup', ?)
+        """, (now_iso, now_iso))
 
         await db.commit()
 
@@ -270,6 +335,18 @@ async def update_db_automation_settings(updates: dict) -> Dict[str, Any]:
                 await db.execute("UPDATE automation_rules SET threshold = ?, updated_at = ? WHERE rule_id = 'ac_high'", (float(val), now_iso))
             elif key == "ac_temp_low":
                 await db.execute("UPDATE automation_rules SET threshold = ?, updated_at = ? WHERE rule_id = 'ac_low'", (float(val), now_iso))
+            elif key == "ac_cool_target_temp":
+                await db.execute("UPDATE automation_rules SET target_value = ?, updated_at = ? WHERE rule_id = 'ac_high'", (float(val), now_iso))
+            elif key == "ac_dry_humid_high":
+                await db.execute("UPDATE automation_rules SET threshold = ?, updated_at = ? WHERE rule_id = 'ac_dry_high'", (float(val), now_iso))
+            elif key == "ac_dry_humid_low":
+                await db.execute("UPDATE automation_rules SET threshold = ?, updated_at = ? WHERE rule_id = 'ac_dry_low'", (float(val), now_iso))
+            elif key == "ac_dry_target_temp":
+                await db.execute("UPDATE automation_rules SET target_value = ?, updated_at = ? WHERE rule_id = 'ac_dry_high'", (float(val), now_iso))
+            elif key == "ac_fan_off_interval_hours":
+                await db.execute("UPDATE automation_rules SET interval_hours = ?, updated_at = ? WHERE rule_id = 'ac_fan_off_cycle'", (float(val), now_iso))
+            elif key == "ac_fan_duration_mins":
+                await db.execute("UPDATE automation_rules SET duration_mins = ?, updated_at = ? WHERE rule_id = 'ac_fan_off_cycle'", (float(val), now_iso))
             elif key == "heater_temp_low":
                 await db.execute("UPDATE automation_rules SET threshold = ?, updated_at = ? WHERE rule_id = 'heater_cold'", (float(val), now_iso))
             elif key == "heater_temp_high":
@@ -835,3 +912,211 @@ async def get_plug_timeline_events(
                 }
                 for r in rows
             ]
+
+
+# ─── AC IR Database Operations ────────────────────────────────
+
+async def get_ac_ir_state() -> Dict[str, Any]:
+    """Retrieve current tracked IR state of the AC (Galanz GZ-1002B-E3)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM ac_ir_state WHERE id = 1") as cursor:
+            row = await cursor.fetchone()
+            if row:
+                return {
+                    "power": bool(row["power"]),
+                    "mode": row["mode"],
+                    "target_temp": row["target_temp"],
+                    "fan_speed": row["fan_speed"],
+                    "active_priority": row["active_priority"],
+                    "ac_off_since": row["ac_off_since"],
+                    "last_ir_sent_at": row["last_ir_sent_at"],
+                    "last_esp32_seen_at": row["last_esp32_seen_at"],
+                    "is_verified": bool(row["is_verified"]),
+                    "reason": row["reason"],
+                    "updated_at": row["updated_at"],
+                }
+    now_iso = datetime.now().isoformat()
+    return {
+        "power": False,
+        "mode": "OFF",
+        "target_temp": 20,
+        "fan_speed": "high",
+        "active_priority": 0,
+        "ac_off_since": now_iso,
+        "last_ir_sent_at": None,
+        "last_esp32_seen_at": None,
+        "is_verified": False,
+        "reason": "Default state",
+        "updated_at": now_iso,
+    }
+
+
+async def update_ac_ir_state(
+    power: bool,
+    mode: str,
+    target_temp: int,
+    fan_speed: str = "high",
+    active_priority: int = 0,
+    ac_off_since: Optional[str] = None,
+    keep_off_since: bool = False,
+    last_ir_sent_at: Optional[str] = None,
+    is_verified: bool = True,
+    reason: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Update the singleton AC IR state record in SQLite."""
+    now_iso = datetime.now().isoformat()
+    mode_upper = mode.upper().strip()
+    power_int = 1 if power else 0
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM ac_ir_state WHERE id = 1") as cursor:
+            existing = await cursor.fetchone()
+
+        if keep_off_since and existing:
+            resolved_off_since = existing["ac_off_since"]
+        elif power:
+            resolved_off_since = None
+        else:
+            resolved_off_since = ac_off_since or (existing["ac_off_since"] if existing and existing["ac_off_since"] else now_iso)
+
+        resolved_ir_sent = last_ir_sent_at or (existing["last_ir_sent_at"] if existing else None)
+
+        await db.execute("""
+            UPDATE ac_ir_state
+            SET power = ?,
+                mode = ?,
+                target_temp = ?,
+                fan_speed = ?,
+                active_priority = ?,
+                ac_off_since = ?,
+                last_ir_sent_at = ?,
+                is_verified = ?,
+                reason = ?,
+                updated_at = ?
+            WHERE id = 1
+        """, (
+            power_int, mode_upper, int(target_temp), fan_speed.lower().strip(),
+            int(active_priority), resolved_off_since, resolved_ir_sent,
+            1 if is_verified else 0, reason, now_iso
+        ))
+        await db.commit()
+
+    return await get_ac_ir_state()
+
+
+async def touch_esp32_ir_heartbeat() -> None:
+    """Record the latest timestamp the ESP32 IR endpoint was polled."""
+    now_iso = datetime.now().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE ac_ir_state SET last_esp32_seen_at = ? WHERE id = 1",
+            (now_iso,)
+        )
+        await db.commit()
+
+
+async def enqueue_ac_ir_command(
+    power: bool,
+    mode: str,
+    target_temp: int,
+    fan_speed: str = "high",
+    priority: int = 0,
+    trigger_source: str = "manual",
+    reason: str = "",
+    temperature: Optional[float] = None,
+    humidity: Optional[float] = None,
+    sensor_readings_count: Optional[int] = None,
+) -> int:
+    """Supersede any un-acked pending commands and queue a new IR command for ESP32."""
+    now_iso = datetime.now().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            UPDATE ac_ir_commands
+            SET status = 'superseded', error_message = 'Replaced by newer AC command'
+            WHERE status = 'pending'
+        """)
+        cursor = await db.execute("""
+            INSERT INTO ac_ir_commands (
+                power, mode, target_temp, fan_speed, priority,
+                trigger_source, reason, temperature, humidity,
+                sensor_readings_count, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        """, (
+            1 if power else 0, mode.lower().strip(), int(target_temp),
+            fan_speed.lower().strip(), int(priority), trigger_source,
+            reason, temperature, humidity, sensor_readings_count, now_iso
+        ))
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def get_pending_ac_ir_command_record() -> Optional[Dict[str, Any]]:
+    """Fetch the newest pending IR command for the ESP32 (if any)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM ac_ir_commands WHERE status = 'pending' ORDER BY id DESC LIMIT 1"
+        ) as cursor:
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            return {
+                "id": row["id"],
+                "power": bool(row["power"]),
+                "mode": row["mode"],
+                "target_temp": row["target_temp"],
+                "fan_speed": row["fan_speed"],
+                "priority": row["priority"],
+                "trigger_source": row["trigger_source"],
+                "reason": row["reason"],
+                "temperature": row["temperature"],
+                "humidity": row["humidity"],
+                "sensor_readings_count": row["sensor_readings_count"],
+                "status": row["status"],
+                "created_at": row["created_at"],
+            }
+
+
+async def get_ac_ir_command_by_id(command_id: int) -> Optional[Dict[str, Any]]:
+    """Fetch an AC IR command record by ID."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM ac_ir_commands WHERE id = ?", (command_id,)) as cursor:
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            return {
+                "id": row["id"],
+                "power": bool(row["power"]),
+                "mode": row["mode"],
+                "target_temp": row["target_temp"],
+                "fan_speed": row["fan_speed"],
+                "priority": row["priority"],
+                "trigger_source": row["trigger_source"],
+                "reason": row["reason"],
+                "temperature": row["temperature"],
+                "humidity": row["humidity"],
+                "sensor_readings_count": row["sensor_readings_count"],
+                "status": row["status"],
+                "error_message": row["error_message"],
+                "created_at": row["created_at"],
+                "acked_at": row["acked_at"],
+            }
+
+
+async def mark_ac_ir_command_result(
+    command_id: int,
+    status_val: str,
+    error_message: Optional[str] = None
+) -> None:
+    """Update status ('acked' or 'failed') of an AC IR command."""
+    now_iso = datetime.now().isoformat()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            UPDATE ac_ir_commands
+            SET status = ?, error_message = ?, acked_at = ?
+            WHERE id = ?
+        """, (status_val, error_message, now_iso, command_id))
+        await db.commit()

@@ -66,6 +66,8 @@ from models import (
     ClearHistoryResponse,
     PlugControlResponse,
     PlugStateInfo,
+    AcIrControlRequest,
+    AcIrAckRequest,
     AutomationStatusResponse,
     AutomationSettingsUpdate
 )
@@ -73,6 +75,12 @@ from services.smart_plug_service import (
     control_plug,
     get_plug_state,
     get_all_plugs_status,
+)
+from services.ir_ac_service import (
+    send_ac_ir_command,
+    ack_ac_ir_command,
+    get_pending_command_for_esp32,
+    get_ac_ir_full_status,
 )
 from automation.plug_rules import evaluate_automation_rules
 from automation.scheduler import scheduler
@@ -142,6 +150,7 @@ async def receive_reading(reading: SensorReading):
     """
     Receive a sensor reading from the ESP32.
     Saves to SQLite database and triggers non-blocking automation evaluation.
+    Also piggybacks any pending AC IR command in the response.
     """
     row_id = await insert_reading(reading.temperature, reading.humidity)
     latest = await get_latest_reading()
@@ -149,12 +158,15 @@ async def receive_reading(reading: SensorReading):
     # Trigger automation asynchronously in the background so ESP32 is not blocked
     asyncio.create_task(evaluate_automation_rules())
 
+    pending_ir = await get_pending_command_for_esp32(touch_heartbeat=True)
+
     return SensorReadingResponse(
         id=row_id,
         temperature=reading.temperature,
         humidity=reading.humidity,
         timestamp=latest["timestamp"] if latest else "",
-        status="ok"
+        status="ok",
+        ir_command=pending_ir if pending_ir.get("has_command") else None
     )
 
 
@@ -229,7 +241,7 @@ async def clear_history(req: ClearHistoryRequest):
 
 @app.post("/api/plugs/{plug_name}/on", response_model=PlugControlResponse)
 async def turn_plug_on(plug_name: str):
-    """Turn a registered smart plug ON."""
+    """Turn a registered smart plug (or IR AC) ON."""
     registry = get_device_registry()
     name_clean = plug_name.lower().strip()
     if name_clean not in registry:
@@ -237,6 +249,9 @@ async def turn_plug_on(plug_name: str):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Smart plug '{plug_name}' not found. Registered devices: {list(registry.keys())}"
         )
+
+    if name_clean == "ac":
+        scheduler.cancel_ac_fan_for_preemption()
 
     result = await control_plug(
         plug_name=name_clean,
@@ -251,7 +266,7 @@ async def turn_plug_on(plug_name: str):
 
 @app.post("/api/plugs/{plug_name}/off", response_model=PlugControlResponse)
 async def turn_plug_off(plug_name: str):
-    """Turn a registered smart plug OFF."""
+    """Turn a registered smart plug (or IR AC) OFF."""
     registry = get_device_registry()
     name_clean = plug_name.lower().strip()
     if name_clean not in registry:
@@ -259,6 +274,9 @@ async def turn_plug_off(plug_name: str):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Smart plug '{plug_name}' not found. Registered devices: {list(registry.keys())}"
         )
+
+    if name_clean == "ac":
+        scheduler.cancel_ac_fan_for_preemption()
 
     result = await control_plug(
         plug_name=name_clean,
@@ -312,6 +330,52 @@ async def get_plug_timeline(
     return await get_plug_timeline_events(start_time=start_time, end_time=end_time, hours=hours)
 
 
+# ─── AC IR Blaster API Routes (ESP32 GPIO 14) ────────────────
+
+@app.get("/api/ac/status")
+async def get_ac_status():
+    """Get detailed IR state of the Galanz GZ-1002B-E3 AC and ESP32 IR link status."""
+    return await get_ac_ir_full_status()
+
+
+@app.post("/api/ac/control")
+async def control_ac_ir(req: AcIrControlRequest):
+    """Manually send an IR command (COOL, DRY, FAN, OFF) to the AC via ESP32 GPIO 14."""
+    scheduler.cancel_ac_fan_for_preemption()
+
+    mode_str = req.mode.lower().strip()
+    power_flag = req.power and mode_str != "off"
+    reason = req.reason or (f"Manual IR: {mode_str.upper()} {req.temp}°C ({req.fan})" if power_flag else "Manual IR: AC OFF")
+
+    result = await send_ac_ir_command(
+        power=power_flag,
+        mode=mode_str,
+        temp=req.temp,
+        fan=req.fan,
+        priority=0,
+        trigger_source="manual",
+        reason=reason,
+    )
+    status_code = status.HTTP_200_OK if result["success"] else status.HTTP_502_BAD_GATEWAY
+    return JSONResponse(status_code=status_code, content=result)
+
+
+@app.get("/api/ac/ir/pending")
+async def poll_pending_ac_ir():
+    """Polled by ESP32 every ~1.5s to pick up queued IR commands for GPIO 14."""
+    return await get_pending_command_for_esp32(touch_heartbeat=True)
+
+
+@app.post("/api/ac/ir/ack")
+async def acknowledge_ac_ir(ack: AcIrAckRequest):
+    """Called by ESP32 immediately after transmitting the IR command on GPIO 14."""
+    return await ack_ac_ir_command(
+        command_id=ack.command_id,
+        success=ack.success,
+        error_message=ack.error_message,
+    )
+
+
 # ─── Automation & Settings API Routes ─────────────────────────
 
 @app.get("/api/automation/settings")
@@ -344,7 +408,19 @@ async def get_rules_list():
 @app.get("/api/automation/scheduler")
 async def get_scheduler_status():
     """Get real-time status of the background scheduler and countdowns."""
-    return scheduler.get_status()
+    return await scheduler.get_status()
+
+
+@app.post("/api/automation/scheduler/ac-fan/run-now")
+async def run_ac_fan_now(duration_mins: Optional[float] = None):
+    """Immediately start a Priority 3 AC IR Fan-only cycle."""
+    settings = get_automation_settings()
+    duration = duration_mins or settings.get("ac_fan_duration_mins", 15.0)
+    scheduler.trigger_ac_fan_cycle(
+        duration_mins=duration,
+        reason=f"[P3] Manual Run Now AC Fan-only ({duration:.0f}m)"
+    )
+    return {"status": "ok", "message": f"AC IR Fan-only cycle started for {duration:.0f} minutes."}
 
 
 @app.post("/api/automation/scheduler/sprinkler/run-now")
@@ -387,7 +463,9 @@ async def get_automation_status():
         "settings": settings,
         "rules_description": {
             "humidifier": f"ON when humidity < {settings.get('humidifier_humid_low', 93)}%; OFF when humidity > {settings.get('humidifier_humid_high', 96)}%",
-            "ac": f"ON when temp > {settings.get('ac_temp_high', 26)}°C; OFF when temp < {settings.get('ac_temp_low', 23)}°C",
+            "ac_p1_cool": f"[P1] IR COOL {settings.get('ac_cool_target_temp', 20)}°C (High fan) when temp > {settings.get('ac_temp_high', 26)}°C; OFF at <= {settings.get('ac_temp_low', 23)}°C",
+            "ac_p2_dry": f"[P2] IR DRY {settings.get('ac_dry_target_temp', 25)}°C (High fan) when humidity > {settings.get('ac_dry_humid_high', 92)}%; OFF at <= {settings.get('ac_dry_humid_low', 89)}%",
+            "ac_p3_fan": f"[P3] If AC off {settings.get('ac_fan_off_interval_hours', 4)}h consecutively, IR FAN (High) for {settings.get('ac_fan_duration_mins', 15)}m",
             "heater": f"ON when temp < {settings.get('heater_temp_low', 22)}°C; stays ON until temp >= {settings.get('heater_temp_high', 26)}°C",
             "fan_humidity": f"ON for {settings.get('fan_humidity_trigger_duration_mins', 3)} mins when humidity > {settings.get('fan_humid_trigger_threshold', 96)}%",
             "fan_schedule": f"Scheduled ON for {settings.get('fan_schedule_duration_mins', 5)} mins every {settings.get('fan_schedule_interval_hours', 4)} hours",

@@ -1,24 +1,24 @@
 # 🌡️ ESP32 + DHT22 Wireless Logger & Automation — Implementation Plan
 
-> **Last updated:** 2026-11-22 18:15 IST
+> **Last updated:** 2026-12-06 19:50 IST
 
 ## Project Architecture
 
 ```
-DHT22 Sensor ──OUT──→ ESP32 (GPIO27) ──Wi-Fi──→ Home Router ──→ FastAPI Server (Windows Laptop)
-                                                                   │
-                                ┌──────────────────────────────────┴──────────────────────────────────┐
-                                ▼                                                                     ▼
-                        SQLite Database (sensor_data.db)                                 Tapo Smart Plug Controller
-                        (readings & plug action logs)                                    (TPAP protocol via python-kasa)
-                                │                                                                     │
-                                └──────────────────────────────────┬──────────────────────────────────┘
-                                                                   ▼
-                                                Browser Dashboard (Glassmorphism Dark UI)
-                                                - Live Gauges & Dual History Charts
-                                                - 5 Plug Device Cards (Sprinkler, AC, Heater, Humidifier, Fan)
-                                                - UI-Tweakable Automation Thresholds Panel
-                                                - Real-time Scheduler Countdowns & Action Buttons
+DHT22 Sensor ──OUT──→ ESP32 (GPIO 27) ──Wi-Fi──→ Home Router ──→ FastAPI Server (Windows Laptop)
+                         ▲                                           │
+                         │ IR Queue / Ack                            ├──→ Tapo Smart Plugs (kasa CLI)
+                         └───────────────────────────────────────────┤    (Sprinkler, Heater, Humidifier, Fan)
+                         ▼                                           └──→ SQLite Database (sensor_data.db)
+                   IR Transmitter (GPIO 14 / D14)                         (readings, ac_ir_state, ac_ir_commands,
+                   NPN 2222A (Active-HIGH, idle LOW)                       automation_settings, history logs)
+                   Galanz GZ-1002B-E3 (TCL112/GZ055BE1)                       │
+                                                                              ▼
+                                                            Browser Dashboard (Glassmorphism Dark UI)
+                                                            - Live Gauges & Dual History Charts
+                                                            - 4 Tapo Plug Cards + 1 IR AC Blaster Card
+                                                            - UI-Tweakable P1/P2/P3 AC & Plug Settings
+                                                            - Real-time Scheduler Countdowns & Action Buttons
 ```
 
 ## File Structure
@@ -43,7 +43,8 @@ G:\ESP32_WiFi_DHT22\
     │   ├── plug_rules.py         # Environmental moving average rules
     │   └── scheduler.py          # Background periodic & timer scheduler
     ├── services/
-    │   └── smart_plug_service.py # python-kasa TPAP hardware communicator
+    │   ├── smart_plug_service.py # python-kasa Tapo hardware communicator
+    │   └── ir_ac_service.py      # ESP32 GPIO 14 AC IR queue & verification service
     └── templates/
         └── dashboard.html        # Real-time dashboard with Settings Panel
 ```
@@ -57,12 +58,13 @@ G:\ESP32_WiFi_DHT22\
 | 1 | 💨 Humidifier | Turn ON if humidity is low | `< 93.0%` | ✅ `humidifier_humid_low` |
 | 2 | 💨 Humidifier | Turn OFF if humidity is high | `> 96.0%` | ✅ `humidifier_humid_high` |
 | 3 | 🌱 Water Sprinkler | Scheduled irrigation cycle | 5 mins ON every 2 hours | ✅ Interval & Duration |
-| 4 | ❄️ Air Conditioner | Turn ON if temperature is high | `> 26.0°C` | ✅ `ac_temp_high` |
-| 5 | ❄️ Air Conditioner | Turn OFF if temperature cooled | `< 23.0°C` | ✅ `ac_temp_low` |
-| 6 | 🔥 Space Heater | Turn ON if cold, latching until target | ON if `< 22.0°C`, OFF at `>= 26.0°C` | ✅ Low & High Temp |
-| 7 | 🌀 Fan (Humidity) | Turn ON for exhaust if humidity high | ON for 3 mins if `> 96.0%` | ✅ Trigger % & Duration |
-| 8 | 🌀 Fan (Scheduled) | Periodic air circulation | 5 mins ON every 4 hours | ✅ Interval & Duration |
-| 9 | ⚡ Safety Interlock | AC and Heater mutual exclusion | Never run simultaneously | ✅ Auto-enforced |
+| 4 | ❄️ AC IR (Priority 1) | Temp cooling (Fan High) | ON COOL `20°C` if `> 26.0°C`; OFF if `<= 23.0°C` | ✅ `ac_temp_high`, `ac_temp_low`, `ac_cool_target_temp` |
+| 5 | ❄️ AC IR (Priority 2) | Humidity dry mode (Fan High) | ON DRY `25°C` if `> 92.0%`; OFF if `<= 89.0%` | ✅ `ac_dry_humid_high`, `ac_dry_humid_low`, `ac_dry_target_temp` |
+| 6 | ❄️ AC IR (Priority 3) | Consecutive OFF fan circulation | If OFF `4h` consecutively, FAN (High) for `15m`, then OFF | ✅ `ac_fan_off_interval_hours`, `ac_fan_duration_mins` |
+| 7 | 🔥 Space Heater | Turn ON if cold, latching until target | ON if `< 22.0°C`, OFF at `>= 26.0°C` | ✅ Low & High Temp |
+| 8 | 🌀 Fan (Humidity) | Turn ON for exhaust if humidity high | ON for 3 mins if `> 96.0%` | ✅ Trigger % & Duration |
+| 9 | 🌀 Fan (Scheduled) | Periodic air circulation | 5 mins ON every 4 hours | ✅ Interval & Duration |
+| 10 | ⚡ Safety Interlock | AC (IR) and Heater mutual exclusion | Never run simultaneously | ✅ Auto-enforced |
 
 ---
 
@@ -85,8 +87,9 @@ G:\ESP32_WiFi_DHT22\
 | 4.1 | Tapo Smart Plug Integration | ✅ Done — Registered Sprinkler, AC, Heater, Humidifier, Fan |
 | 4.2 | Implement 8 Automation Rules | ✅ Done — Temperature, Humidity, and Timed Schedules |
 | 4.3 | UI Settings Configuration Panel | ✅ Done — Live threshold tweaking & persistent SQLite table storage |
-| 4.4 | Persistent SQL Tables for Automation | ✅ Done — `automation_settings` & `automation_rules` in `sensor_data.db` |
-| 5 | Integration & Independent Power Test | 🔲 Next: test independent power bank & hardware plug verification |
+| 4.4 | Persistent SQL Tables for Automation | ✅ Done — `automation_settings`, `automation_rules`, `ac_ir_state`, `ac_ir_commands` |
+| 4.5 | ESP32 GPIO 14 IR AC Blaster (Galanz GZ-1002B-E3) | ✅ Done — P1 Cool, P2 Dry, P3 4h Off Fan + Active-HIGH GPIO 14 firmware |
+| 5 | Hardware Verification & Reflash | 🔲 Next: install `IRremoteESP8266`, reflash ESP32, test AC IR commands |
 
 ---
 
@@ -99,6 +102,8 @@ G:\ESP32_WiFi_DHT22\
 | `SERVER_IP` | ✅ Set | `"192.168.1.2"` |
 | `SERVER_PORT` | ✅ Set | `8000` |
 | `DHT_PIN` | ✅ Set | GPIO27 |
+| `IR_LED_PIN` | ✅ Set | GPIO14 (D14, Active-HIGH via NPN 2222A, idle LOW) |
+| AC IR Protocol | ✅ Set | Galanz GZ-1002B-E3 (`IRTcl112Ac` `GZ055BE1`) |
 | COM Port | ✅ Confirmed | COM15 |
 | Conda Env | ✅ Confirmed | `arduino-env` |
 | Humidifier Default IP | ✅ Configured | `192.168.1.17` (`TAPO_HUMIDIFIER_IP`) |

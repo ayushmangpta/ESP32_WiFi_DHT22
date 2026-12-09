@@ -93,12 +93,12 @@ arduino-cli core install esp32:esp32
 
 This last command downloads ~300 MB. It may take several minutes.
 
-Then install the sensor library:
-```
-arduino-cli lib install "DHT sensor library" "Adafruit Unified Sensor"
+Then install the sensor and IR blaster libraries:
+```cmd
+arduino-cli lib install "DHT sensor library" "Adafruit Unified Sensor" "IRremoteESP8266"
 ```
 
-**Expected output:** Each command should end without errors. The last one should say something like `Installed DHT sensor library`.
+**Expected output:** Each command should end without errors (`Installed IRremoteESP8266`, etc.).
 
 ---
 
@@ -363,27 +363,38 @@ You should see a beautiful dark dashboard with:
 
 ## 📍 Phase 6: Smart Plug Automation & Settings
 
-### Step 6.1 — Supported Smart Plugs
-The server controls 5 TP-Link Tapo P110 smart plugs via the local TPAP protocol:
-- **🌱 Sprinkler**: Scheduled irrigation cycle (default: 5 min cycle every 2 hours).
-- **❄️ Air Conditioner (AC)**: Turns ON if temperature > 26°C, turns OFF when temperature < 23°C.
-- **🔥 Space Heater**: Turns ON if temperature < 22°C, remains ON until temperature reaches 26°C.
-- **💨 Humidifier**: Turns ON if humidity < 93%, turns OFF if humidity > 96%.
-- **🌀 Fan**: Turns ON for 3 mins if humidity > 96%; also runs every 4 hours for 5 mins.
+### Step 6.1 — Controlled Devices (4 Tapo Plugs + 1 ESP32 IR AC)
+The server controls 4 TP-Link Tapo P110 smart plugs locally plus the Air Conditioner via the ESP32 IR Transmitter (GPIO 14 / D14, Active-HIGH NPN 2222A driver, Galanz GZ-1002B-E3 protocol):
+- **❄️ Air Conditioner (ESP32 GPIO 14 IR — Fan always High):**
+  - **Priority 1 (Temp Cooling):** If temp `> 26.0°C` → IR `COOL` at `20°C` (High Fan); turns OFF when temp reaches `<= 23.0°C`.
+  - **Priority 2 (Humidity Drying):** If humidity `> 92.0%` → IR `DRY` at `25°C` (High Fan); stays ON until humidity reaches `<= 89.0%`.
+  - **Priority 3 (4h Off Circulation):** If AC stays OFF consecutively for `4 hours` → IR `FAN`-only mode (High) for `15 mins`, then turns OFF.
+- **🌱 Sprinkler (Tapo Plug):** Scheduled irrigation cycle (default: 5 min cycle every 2 hours).
+- **🔥 Space Heater (Tapo Plug):** Turns ON if temperature `< 22°C`, remains ON until temperature reaches `26°C`.
+- **💨 Humidifier (Tapo Plug):** Turns ON if humidity `< 93%`, turns OFF if humidity `> 96%`.
+- **🌀 Fan (Tapo Plug):** Turns ON for 3 mins if humidity `> 96%`; also runs every 4 hours for 5 mins.
+
+### Step 6.1b — ESP32 IR Transmitter Wiring (GPIO 14)
+- **IR Transmitter Pin:** `GPIO 14` (`D14`)
+- **Circuit:** IR LED (`940nm`) powered from `VIN (5V)` via current-limiting resistor, switched on the low side by an `NPN 2222A` transistor (Base on `GPIO 14` via resistor, Emitter to spare `GND`).
+- **Logic Polarity:** Active-HIGH (`GPIO 14 HIGH = IR LED ON`, `GPIO 14 LOW = IR LED OFF`, kept `LOW` at idle).
+- **Troubleshooting IR Reception:** By default `esp32_sketch.ino` uses `IRTcl112Ac` (`GZ055BE1`). If your AC unit ignores commands, change `#define AC_USE_TEKNOPOINT_TIMINGS false` to `true` near line 44 of `esp32_sketch.ino` and re-upload.
 
 ### Step 6.2 — Tweaking Rules Through the UI
 1. Open the dashboard at `http://localhost:8000`.
 2. Click **⚙️ Automation Settings** above the plug cards to expand the configuration drawer.
 3. You can edit any threshold:
    - Humidifier low/high humidity %
-   - AC high/low temperature °C
+   - AC IR Priority 1: Cool ON/OFF temperature °C and target Cool °C (default 20°C)
+   - AC IR Priority 2: Dry ON/OFF humidity % and target Dry °C (default 25°C)
+   - AC IR Priority 3: Consecutive OFF hours (default 4h) and Fan cycle duration (default 15m)
    - Heater low/target temperature °C
    - Fan humidity trigger % and run duration in minutes
    - Sprinkler cycle interval (hours) and duration (minutes)
    - Fan schedule interval (hours) and duration (minutes)
 4. Click **💾 Save Settings**. Changes are permanently stored in the SQLite database (`automation_settings` table in `sensor_data.db`) and take effect immediately without restarting the server!
 5. Even if you restart your PC or the server process, all your customized thresholds remain preserved in the SQL database.
-6. In the **Scheduler Status** bar, you can see live countdowns to the next Sprinkler and Fan runs, or click **Run Sprinkler Now** / **Run Fan Now** for immediate manual test cycles.
+6. In the **Scheduler Status** bar, you can see live countdowns for Sprinkler, Fan, and AC Priority 3 (consecutive OFF timer), or click **Run Sprinkler Now** / **Run Fan Now** / **Run AC Fan Now** for immediate manual test cycles.
 
 ---
 

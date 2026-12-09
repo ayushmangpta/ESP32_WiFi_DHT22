@@ -22,6 +22,7 @@ class SensorReadingResponse(BaseModel):
     humidity: float
     timestamp: str
     status: str = "ok"
+    ir_command: Optional[Dict[str, Any]] = None
 
 
 class LatestReadingResponse(BaseModel):
@@ -63,10 +64,11 @@ class PlugControlResponse(BaseModel):
 
 
 class PlugStateInfo(BaseModel):
-    """Model representing current status of a smart plug."""
+    """Model representing current status of a smart plug or IR device."""
     plug_name: str
     display_name: str
     ip: Optional[str] = None
+    control_type: str = "tapo"
     current_state: str = "UNKNOWN"
     is_verified: bool = False
     last_successful_check: Optional[str] = None
@@ -75,6 +77,27 @@ class PlugStateInfo(BaseModel):
     icon: str = "🔌"
     role_description: str = ""
     updated_at: Optional[str] = None
+
+
+# ─── AC IR Control Models ───
+
+class AcIrControlRequest(BaseModel):
+    """Request model for manual/API IR control of the Galanz GZ-1002B-E3 AC."""
+    power: bool = True
+    mode: str = Field("cool", description="AC mode: 'cool', 'dry', 'fan', or 'off'")
+    temp: int = Field(20, ge=16, le=31, description="Target temperature in Celsius (16-31)")
+    fan: str = Field("high", description="Fan speed (default 'high')")
+    reason: Optional[str] = None
+
+
+class AcIrAckRequest(BaseModel):
+    """Acknowledgement sent by ESP32 after transmitting IR command on GPIO 14."""
+    command_id: int
+    success: bool = True
+    mode: Optional[str] = None
+    temp: Optional[int] = None
+    fan: Optional[str] = None
+    error_message: Optional[str] = None
 
 
 class AutomationStatusResponse(BaseModel):
@@ -100,9 +123,16 @@ class AutomationSettingsUpdate(BaseModel):
     humidifier_humid_low: Optional[float] = Field(None, ge=0.0, le=100.0)
     humidifier_humid_high: Optional[float] = Field(None, ge=0.0, le=100.0)
 
-    # AC thresholds
+    # AC IR thresholds & modes (P1 Cool, P2 Dry, P3 Off-time Fan)
     ac_temp_high: Optional[float] = Field(None, ge=-20.0, le=60.0)
     ac_temp_low: Optional[float] = Field(None, ge=-20.0, le=60.0)
+    ac_cool_target_temp: Optional[int] = Field(None, ge=16, le=31)
+    ac_dry_humid_high: Optional[float] = Field(None, ge=0.0, le=100.0)
+    ac_dry_humid_low: Optional[float] = Field(None, ge=0.0, le=100.0)
+    ac_dry_target_temp: Optional[int] = Field(None, ge=16, le=31)
+    ac_fan_off_interval_hours: Optional[float] = Field(None, ge=0.1, le=168.0)
+    ac_fan_duration_mins: Optional[float] = Field(None, ge=0.1, le=1440.0)
+    ac_fan_speed: Optional[str] = None
 
     # Heater thresholds
     heater_temp_low: Optional[float] = Field(None, ge=-20.0, le=60.0)

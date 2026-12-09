@@ -656,6 +656,42 @@
             box-shadow: 0 4px 14px rgba(239, 68, 68, 0.35);
         }
 
+        .btn-plug-action.btn-cool {
+            background: rgba(6, 182, 212, 0.12);
+            color: #22d3ee;
+            border-color: rgba(6, 182, 212, 0.35);
+        }
+
+        .btn-plug-action.btn-cool:hover:not(:disabled) {
+            background: #06b6d4;
+            color: #083344;
+            box-shadow: 0 4px 14px rgba(6, 182, 212, 0.35);
+        }
+
+        .btn-plug-action.btn-dry {
+            background: rgba(167, 139, 250, 0.12);
+            color: #c4b5fd;
+            border-color: rgba(167, 139, 250, 0.35);
+        }
+
+        .btn-plug-action.btn-dry:hover:not(:disabled) {
+            background: #8b5cf6;
+            color: #ffffff;
+            box-shadow: 0 4px 14px rgba(139, 92, 246, 0.35);
+        }
+
+        .btn-plug-action.btn-fan {
+            background: rgba(244, 114, 182, 0.12);
+            color: #f472b6;
+            border-color: rgba(244, 114, 182, 0.35);
+        }
+
+        .btn-plug-action.btn-fan:hover:not(:disabled) {
+            background: #ec4899;
+            color: #ffffff;
+            box-shadow: 0 4px 14px rgba(236, 72, 153, 0.35);
+        }
+
         .btn-plug-action:disabled {
             opacity: 0.5;
             cursor: not-allowed;
@@ -1429,7 +1465,7 @@
         }
 
         .settings-panel.open {
-            max-height: 1200px;
+            max-height: 2000px;
             opacity: 1;
             padding: 28px;
         }
@@ -1738,16 +1774,40 @@
                     </div>
                 </div>
 
-                <!-- AC Settings -->
+                <!-- AC IR Settings (P1 Cool, P2 Dry, P3 Off Fan) -->
                 <div class="settings-group">
-                    <div class="settings-section-header">❄️ AC</div>
+                    <div class="settings-section-header">❄️ AC IR (Galanz GZ-1002B-E3 • High Fan)</div>
                     <div class="settings-field">
-                        <label for="set-ac-high">Temp High (ON above °C)</label>
+                        <label for="set-ac-high">[P1] Cool ON Above (°C)</label>
                         <input type="number" id="set-ac-high" value="26" min="-10" max="60" step="0.5">
                     </div>
                     <div class="settings-field">
-                        <label for="set-ac-low">Temp Low (OFF below °C)</label>
+                        <label for="set-ac-low">[P1] Cool OFF At (°C)</label>
                         <input type="number" id="set-ac-low" value="23" min="-10" max="60" step="0.5">
+                    </div>
+                    <div class="settings-field">
+                        <label for="set-ac-cool-target">[P1] Cool Target Temp (°C)</label>
+                        <input type="number" id="set-ac-cool-target" value="20" min="16" max="31" step="1">
+                    </div>
+                    <div class="settings-field">
+                        <label for="set-ac-dry-humid-high">[P2] Dry ON Above (%)</label>
+                        <input type="number" id="set-ac-dry-humid-high" value="92" min="0" max="100" step="1">
+                    </div>
+                    <div class="settings-field">
+                        <label for="set-ac-dry-humid-low">[P2] Dry OFF At (%)</label>
+                        <input type="number" id="set-ac-dry-humid-low" value="89" min="0" max="100" step="1">
+                    </div>
+                    <div class="settings-field">
+                        <label for="set-ac-dry-target">[P2] Dry Target Temp (°C)</label>
+                        <input type="number" id="set-ac-dry-target" value="25" min="16" max="31" step="1">
+                    </div>
+                    <div class="settings-field">
+                        <label for="set-ac-fan-off-hours">[P3] Consecutive OFF Hours → Fan</label>
+                        <input type="number" id="set-ac-fan-off-hours" value="4" min="0.5" max="48" step="0.5">
+                    </div>
+                    <div class="settings-field">
+                        <label for="set-ac-fan-duration">[P3] Fan Cycle Duration (mins)</label>
+                        <input type="number" id="set-ac-fan-duration" value="15" min="1" max="120" step="1">
                     </div>
                 </div>
 
@@ -1876,31 +1936,39 @@
                 </div>
             </div>
 
-            <!-- AC Card -->
+            <!-- AC Card (IR Blaster on ESP32 GPIO 14) -->
             <div class="plug-card state-unknown" id="card-ac">
                 <div>
                     <div class="plug-header">
                         <div class="plug-title-box">
                             <div class="plug-icon-box">❄️</div>
                             <div class="plug-name-group">
-                                <div class="plug-name">Air Conditioner</div>
-                                <div class="plug-role">High-Temperature Cooling</div>
+                                <div class="plug-name">Air Conditioner (IR)</div>
+                                <div class="plug-role">Galanz GZ-1002B-E3 • P1 Cool / P2 Dry / P3 Fan</div>
                             </div>
                         </div>
-                        <span class="plug-ip-badge" id="ip-ac">192.168.1.15</span>
+                        <span class="plug-ip-badge" id="ip-ac">ESP32 GPIO 14 (IR)</span>
                     </div>
 
                     <div class="plug-state-row">
                         <div class="plug-state-badge is-unknown" id="badge-ac">
                             <span>●</span> <span id="state-ac">UNKNOWN</span>
                         </div>
-                        <span class="verified-tag unverified" id="verified-ac">Pending Sync</span>
+                        <span class="verified-tag unverified" id="verified-ac">Pending IR</span>
                     </div>
 
                     <div class="plug-meta-list">
                         <div class="plug-meta-item">
                             <span>Protocol:</span>
-                            <span class="plug-meta-val">TPAP (python-kasa)</span>
+                            <span class="plug-meta-val">IR 38kHz (TCL112/GZ055BE1)</span>
+                        </div>
+                        <div class="plug-meta-item">
+                            <span>IR Mode / Fan:</span>
+                            <span class="plug-meta-val" id="ac-mode-detail">--</span>
+                        </div>
+                        <div class="plug-meta-item">
+                            <span>ESP32 IR Link:</span>
+                            <span class="plug-meta-val" id="ac-esp32-link">Checking…</span>
                         </div>
                         <div class="plug-meta-item">
                             <span>Last Trigger:</span>
@@ -1914,10 +1982,16 @@
                 </div>
 
                 <div class="plug-actions-group">
-                    <button class="btn-plug-action btn-on" id="btn-on-ac" onclick="togglePlug('ac', 'on')">
-                        <span>⚡ Turn ON</span>
+                    <button class="btn-plug-action btn-cool" id="btn-cool-ac" onclick="controlAcIr(true, 'cool')">
+                        <span>❄️ Cool <span id="lbl-ac-cool-temp">20</span>°C</span>
                     </button>
-                    <button class="btn-plug-action btn-off" id="btn-off-ac" onclick="togglePlug('ac', 'off')">
+                    <button class="btn-plug-action btn-dry" id="btn-dry-ac" onclick="controlAcIr(true, 'dry')">
+                        <span>💧 Dry <span id="lbl-ac-dry-temp">25</span>°C</span>
+                    </button>
+                    <button class="btn-plug-action btn-fan" id="btn-fan-ac" onclick="controlAcIr(true, 'fan')">
+                        <span>🌀 Fan Only</span>
+                    </button>
+                    <button class="btn-plug-action btn-off" id="btn-off-ac" onclick="controlAcIr(false, 'off')">
                         <span>⏹ Turn OFF</span>
                     </button>
                 </div>
@@ -2709,10 +2783,28 @@
                     if (verifiedEl) {
                         if (plug.is_verified) {
                             verifiedEl.className = 'verified-tag verified';
-                            verifiedEl.textContent = '✓ Hardware Verified';
+                            verifiedEl.textContent = plug.control_type === 'ir' ? '✓ IR Sent' : '✓ Hardware Verified';
                         } else {
                             verifiedEl.className = 'verified-tag unverified';
-                            verifiedEl.textContent = 'Unverified';
+                            verifiedEl.textContent = plug.control_type === 'ir' ? 'Pending IR' : 'Unverified';
+                        }
+                    }
+
+                    if (name === 'ac') {
+                        const modeEl = document.getElementById('ac-mode-detail');
+                        const linkEl = document.getElementById('ac-esp32-link');
+                        if (modeEl) {
+                            if (plug.power) {
+                                const prioTag = plug.active_priority ? ` [P${plug.active_priority}]` : '';
+                                const tempPart = plug.mode === 'FAN' ? '' : ` ${plug.target_temp}°C`;
+                                modeEl.textContent = `${plug.mode}${tempPart} • ${(plug.fan_speed || 'high').toUpperCase()}${prioTag}`;
+                            } else {
+                                modeEl.textContent = 'OFF';
+                            }
+                        }
+                        if (linkEl) {
+                            linkEl.textContent = plug.esp32_online ? '🟢 ESP32 Ready' : '🟡 Waiting ESP32 Poll';
+                            linkEl.style.color = plug.esp32_online ? 'var(--success-color)' : 'var(--warning-color)';
                         }
                     }
 
@@ -2767,6 +2859,54 @@
             } finally {
                 if (btnOn) btnOn.disabled = false;
                 if (btnOff) btnOff.disabled = false;
+            }
+        }
+
+        // ─── Manual AC IR Control Action (ESP32 GPIO 14) ───
+        async function controlAcIr(power, mode) {
+            const btns = ['btn-cool-ac', 'btn-dry-ac', 'btn-fan-ac', 'btn-off-ac']
+                .map(id => document.getElementById(id))
+                .filter(Boolean);
+            btns.forEach(b => b.disabled = true);
+
+            const coolTarget = parseInt(document.getElementById('set-ac-cool-target')?.value) || 20;
+            const dryTarget = parseInt(document.getElementById('set-ac-dry-target')?.value) || 25;
+            const targetTemp = mode === 'cool' ? coolTarget : mode === 'dry' ? dryTarget : 25;
+
+            const actionText = power ? `${mode.toUpperCase()} ${mode === 'fan' ? '' : targetTemp + '°C '} (High Fan)` : 'OFF';
+            showToast(`Queueing IR command: ${actionText} → ESP32 GPIO 14…`, 'info');
+
+            currentPlugsStatusMap['ac'] = power ? 'ON' : 'OFF';
+
+            try {
+                const res = await fetch('/api/ac/control', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        power: power,
+                        mode: mode,
+                        temp: targetTemp,
+                        fan: 'high'
+                    })
+                });
+                const data = await res.json();
+
+                if (data.success) {
+                    showToast(data.message || `AC IR sent: ${actionText}`, 'success');
+                } else {
+                    showToast(data.message || `AC IR failed: ${actionText}`, 'error');
+                }
+
+                await new Promise(r => setTimeout(r, 250));
+                await fetchPlugs();
+                await fetchHistory();
+                await fetchPlugHistoryLog();
+                await fetchSchedulerStatus();
+            } catch (err) {
+                console.error('AC IR control error:', err);
+                showToast('Network error sending AC IR command', 'error');
+            } finally {
+                btns.forEach(b => b.disabled = false);
             }
         }
 
@@ -3435,6 +3575,14 @@
                 if (document.getElementById('set-humidifier-high')) document.getElementById('set-humidifier-high').value = cfg.humidifier_humid_high ?? 96;
                 if (document.getElementById('set-ac-high')) document.getElementById('set-ac-high').value = cfg.ac_temp_high ?? 26;
                 if (document.getElementById('set-ac-low')) document.getElementById('set-ac-low').value = cfg.ac_temp_low ?? 23;
+                if (document.getElementById('set-ac-cool-target')) document.getElementById('set-ac-cool-target').value = cfg.ac_cool_target_temp ?? 20;
+                if (document.getElementById('set-ac-dry-humid-high')) document.getElementById('set-ac-dry-humid-high').value = cfg.ac_dry_humid_high ?? 92;
+                if (document.getElementById('set-ac-dry-humid-low')) document.getElementById('set-ac-dry-humid-low').value = cfg.ac_dry_humid_low ?? 89;
+                if (document.getElementById('set-ac-dry-target')) document.getElementById('set-ac-dry-target').value = cfg.ac_dry_target_temp ?? 25;
+                if (document.getElementById('set-ac-fan-off-hours')) document.getElementById('set-ac-fan-off-hours').value = cfg.ac_fan_off_interval_hours ?? 4;
+                if (document.getElementById('set-ac-fan-duration')) document.getElementById('set-ac-fan-duration').value = cfg.ac_fan_duration_mins ?? 15;
+                if (document.getElementById('lbl-ac-cool-temp')) document.getElementById('lbl-ac-cool-temp').textContent = cfg.ac_cool_target_temp ?? 20;
+                if (document.getElementById('lbl-ac-dry-temp')) document.getElementById('lbl-ac-dry-temp').textContent = cfg.ac_dry_target_temp ?? 25;
                 if (document.getElementById('set-heater-low')) document.getElementById('set-heater-low').value = cfg.heater_temp_low ?? 22;
                 if (document.getElementById('set-heater-high')) document.getElementById('set-heater-high').value = cfg.heater_temp_high ?? 26;
                 if (document.getElementById('set-fan-humid-trigger')) document.getElementById('set-fan-humid-trigger').value = cfg.fan_humid_trigger_threshold ?? 96;
@@ -3448,7 +3596,7 @@
 
                 const descEl = document.getElementById('autoStatusDesc');
                 if (descEl) {
-                    descEl.innerHTML = `Humidifier: ON &lt; ${cfg.humidifier_humid_low ?? 93}% &bull; AC: ON &gt; ${cfg.ac_temp_high ?? 26}&deg;C &bull; Heater: ON &lt; ${cfg.heater_temp_low ?? 22}&deg;C until ${cfg.heater_temp_high ?? 26}&deg;C &bull; Fan: ON &gt; ${cfg.fan_humid_trigger_threshold ?? 96}% (${cfg.fan_humidity_trigger_duration_mins ?? 3}m) &bull; Sprinkler: Every ${cfg.sprinkler_schedule_interval_hours ?? 2}h (${cfg.sprinkler_schedule_duration_mins ?? 5}m) &bull; Fan: Every ${cfg.fan_schedule_interval_hours ?? 4}h (${cfg.fan_schedule_duration_mins ?? 5}m)`;
+                    descEl.innerHTML = `AC IR (High Fan): [P1] Cool ${cfg.ac_cool_target_temp ?? 20}&deg;C if &gt;${cfg.ac_temp_high ?? 26}&deg;C (OFF &le;${cfg.ac_temp_low ?? 23}&deg;C) &bull; [P2] Dry ${cfg.ac_dry_target_temp ?? 25}&deg;C if &gt;${cfg.ac_dry_humid_high ?? 92}% (OFF &le;${cfg.ac_dry_humid_low ?? 89}%) &bull; [P3] Off ${cfg.ac_fan_off_interval_hours ?? 4}h &rarr; Fan ${cfg.ac_fan_duration_mins ?? 15}m &bull; Humidifier: &lt;${cfg.humidifier_humid_low ?? 93}% &bull; Heater: &lt;${cfg.heater_temp_low ?? 22}&deg;C`;
                 }
             } catch (err) {
                 console.error('Error loading automation settings:', err);
@@ -3463,6 +3611,12 @@
                 humidifier_humid_high: parseFloat(document.getElementById('set-humidifier-high').value),
                 ac_temp_high: parseFloat(document.getElementById('set-ac-high').value),
                 ac_temp_low: parseFloat(document.getElementById('set-ac-low').value),
+                ac_cool_target_temp: parseInt(document.getElementById('set-ac-cool-target').value) || 20,
+                ac_dry_humid_high: parseFloat(document.getElementById('set-ac-dry-humid-high').value),
+                ac_dry_humid_low: parseFloat(document.getElementById('set-ac-dry-humid-low').value),
+                ac_dry_target_temp: parseInt(document.getElementById('set-ac-dry-target').value) || 25,
+                ac_fan_off_interval_hours: parseFloat(document.getElementById('set-ac-fan-off-hours').value),
+                ac_fan_duration_mins: parseFloat(document.getElementById('set-ac-fan-duration').value),
                 heater_temp_low: parseFloat(document.getElementById('set-heater-low').value),
                 heater_temp_high: parseFloat(document.getElementById('set-heater-high').value),
                 fan_humid_trigger_threshold: parseFloat(document.getElementById('set-fan-humid-trigger').value),
@@ -3499,6 +3653,12 @@
             document.getElementById('set-humidifier-high').value = 96;
             document.getElementById('set-ac-high').value = 26;
             document.getElementById('set-ac-low').value = 23;
+            document.getElementById('set-ac-cool-target').value = 20;
+            document.getElementById('set-ac-dry-humid-high').value = 92;
+            document.getElementById('set-ac-dry-humid-low').value = 89;
+            document.getElementById('set-ac-dry-target').value = 25;
+            document.getElementById('set-ac-fan-off-hours').value = 4;
+            document.getElementById('set-ac-fan-duration').value = 15;
             document.getElementById('set-heater-low').value = 22;
             document.getElementById('set-heater-high').value = 26;
             document.getElementById('set-fan-humid-trigger').value = 96;
@@ -3549,12 +3709,24 @@
                     fanText = `🌀 <strong>Fan:</strong> Next cycle in ${formatSeconds(fan.schedule_countdown_seconds)} (every ${fan.interval_hours}h for ${fan.duration_mins}m)`;
                 }
 
+                const acFan = status.ac_fan || {};
+                let acFanText = '';
+                if (acFan.active) {
+                    acFanText = `❄️ <strong>AC [P3] Fan:</strong> <span style="color:var(--humid-color)">ACTIVE (${formatSeconds(acFan.active_remaining_seconds)} left)</span>`;
+                } else if (acFan.ac_power) {
+                    acFanText = `❄️ <strong>AC [P3] Fan:</strong> AC active (${acFan.ac_mode}) — off-timer paused`;
+                } else {
+                    acFanText = `❄️ <strong>AC [P3] Fan:</strong> Off ${formatSeconds(acFan.off_duration_seconds)} / ${acFan.off_interval_hours}h (due in ${formatSeconds(acFan.countdown_seconds)})`;
+                }
+
                 container.innerHTML = `
                     <span>${spkText}</span>
                     <span>${fanText}</span>
-                    <span style="margin-left:auto; display:flex; gap:8px;">
+                    <span>${acFanText}</span>
+                    <span style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
                         <button onclick="triggerQuickAction('/api/automation/scheduler/sprinkler/run-now', 'Sprinkler cycle started')" style="background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.3); color:#34d399; border-radius:4px; padding:3px 8px; font-size:0.7rem; cursor:pointer;">Run Sprinkler Now</button>
                         <button onclick="triggerQuickAction('/api/automation/scheduler/fan/run-now', 'Fan cycle started')" style="background:rgba(236,72,153,0.15); border:1px solid rgba(236,72,153,0.3); color:#f472b6; border-radius:4px; padding:3px 8px; font-size:0.7rem; cursor:pointer;">Run Fan Now</button>
+                        <button onclick="triggerQuickAction('/api/automation/scheduler/ac-fan/run-now', 'AC IR Fan-only cycle started')" style="background:rgba(6,182,212,0.15); border:1px solid rgba(6,182,212,0.3); color:#22d3ee; border-radius:4px; padding:3px 8px; font-size:0.7rem; cursor:pointer;">Run AC Fan Now</button>
                     </span>
                 `;
             } catch (err) {

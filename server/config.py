@@ -60,13 +60,16 @@ class PlugDevice:
     name: str              # Logical identifier (e.g. 'sprinkler', 'ac', 'heater', 'humidifier', 'fan')
     display_name: str      # Human-readable title
     env_ip_var: str        # Name of .env variable for IP
-    ip: Optional[str]      # Resolved IP address
+    ip: Optional[str]      # Resolved IP address or IR hardware target
+    control_type: str = "tapo"  # "tapo" or "ir"
     icon: str = "🔌"
     role_description: str = ""
 
     @property
     def is_configured(self) -> bool:
-        """Return True if an IP address is defined and not a placeholder."""
+        """Return True if device is configured (IR devices are always configured via ESP32)."""
+        if self.control_type == "ir":
+            return True
         if not self.ip:
             return False
         ip = self.ip.strip()
@@ -80,22 +83,25 @@ PLUG_DEFINITIONS = [
         "display_name": "Sprinkler",
         "env_ip_var": "TAPO_SPRINKLER_IP",
         "default_ip": "192.168.0.100",
+        "control_type": "tapo",
         "icon": "🌱",
         "role_description": "Scheduled irrigation (timed cycle)"
     },
     {
         "name": "ac",
-        "display_name": "Air Conditioner",
-        "env_ip_var": "TAPO_AC_IP",
-        "default_ip": "192.168.1.15",
+        "display_name": "Air Conditioner (IR)",
+        "env_ip_var": "",
+        "default_ip": "ESP32 GPIO 14 (IR)",
+        "control_type": "ir",
         "icon": "❄️",
-        "role_description": "High-temperature cooling"
+        "role_description": "IR Blaster (Galanz GZ-1002B-E3): P1 Cool 20°C, P2 Dry 25°C, P3 4h Off Fan"
     },
     {
         "name": "heater",
         "display_name": "Space Heater",
         "env_ip_var": "TAPO_HEATER_IP",
         "default_ip": "192.168.0.104",
+        "control_type": "tapo",
         "icon": "🔥",
         "role_description": "Low-temperature heating"
     },
@@ -104,6 +110,7 @@ PLUG_DEFINITIONS = [
         "display_name": "Humidifier",
         "env_ip_var": "TAPO_HUMIDIFIER_IP",
         "default_ip": "192.168.0.105",
+        "control_type": "tapo",
         "icon": "💧",
         "role_description": "Humidity maintenance (ON < 93%, OFF > 96%)"
     },
@@ -112,6 +119,7 @@ PLUG_DEFINITIONS = [
         "display_name": "Fan",
         "env_ip_var": "TAPO_FAN_IP",
         "default_ip": "192.168.0.102",
+        "control_type": "tapo",
         "icon": "🌀",
         "role_description": "Humidity exhaust & scheduled air circulation"
     },
@@ -127,13 +135,15 @@ def get_device_registry() -> Dict[str, PlugDevice]:
     for d in PLUG_DEFINITIONS:
         name = d["name"]
         env_var = d["env_ip_var"]
-        ip = os.getenv(env_var, d.get("default_ip"))
+        control_type = d.get("control_type", "tapo")
+        ip = d.get("default_ip") if control_type == "ir" or not env_var else os.getenv(env_var, d.get("default_ip"))
 
         registry[name] = PlugDevice(
             name=name,
             display_name=d["display_name"],
             env_ip_var=env_var,
             ip=ip,
+            control_type=control_type,
             icon=d.get("icon", "🔌"),
             role_description=d.get("role_description", "")
         )
@@ -190,6 +200,8 @@ def validate_config() -> List[str]:
 
     registry = get_device_registry()
     for name, dev in registry.items():
+        if dev.control_type == "ir":
+            continue
         if not dev.ip or dev.ip.startswith("your_"):
             issues.append(f"Smart plug '{name}' has no valid IP configured ({dev.env_ip_var}).")
 
